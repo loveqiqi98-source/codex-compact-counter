@@ -30,13 +30,16 @@ Windows 上一个小小的本地悬浮窗，自动跟随 Codex 当前聊天：
 
 </details>
 
-## Token 用量
+## 周额度与 Token 用量
 
-小窗左侧显示当前聊天累计 Token 及其占比，右侧显示本机所有聊天合计。鼠标停在数字上可查看准确值。在「全部会话与历史」中选中聊天可查看该聊天的精确用量和占比，点击「全部」返回总计。搜索只筛选列表，不改变总量。CSV 仍导出压缩事件。
+绿色进度条显示 Codex 最近一次报告的周额度已用比例、剩余比例及下次重置时间。整条代表 100%。悬停可看记录时间和本轮起止时间。仅接受 Codex 的 10,080 分钟窗口，排除短时额度和其他产品。缺失或过期时等待新记录，不估算固定的 Token 上限或单个聊天的额度扣减。
 
-程序约每 5 秒用 Windows 自带的 SQLite 只读打开日志目录旁版本号最高的 `state_N.sqlite`，只查询 `threads.id` 和 `threads.tokens_used`，按会话 ID 取一次累计值，包含已归档会话。切换聊天直接使用最近一次快照。不会叠加历次读数，也不会再把缓存输入或推理 Token 加一遍。用量快照仅保存在内存中。索引缺失、正在占用、版本不兼容或聊天无法识别时，相应位置显示「—」，可悬停查看原因。
+蓝色进度条显示当前聊天在所选周期内占本机 Token 总量的比例。鼠标停在数字上可看精确值。非零用量极小时保留 2 像素标记，百分比依据原始数据计算。默认显示本周，可切换到本月或累计。选择周期只影响 Token 统计，周额度与压缩次数保持独立。历史面板支持选中聊天查看用量，搜索不会改变统计分母，CSV 仍导出压缩事件。
 
-统计范围是同一个本机 Codex 数据目录下的会话，包含其中的不同账号或子会话。已删除的记录和未同步到本机的记录不在合计中。Token 用量不等于费用、套餐剩余额度或当前上下文占用。
+- 本周从周额度重置时间倒推 7 天，不以周一为界。本月从电脑所在时区的当月 1 日零点开始。跨周期聊天扣除边界之前最近一次累计用量，边界时刻的新增量计入新周期。
+- 约每 5 秒只读查询本机最新版本的 `state_N.sqlite` 中的会话 ID、累计 Token、创建及更新时间。通过 `sessions` 和同级 `archived_sessions` 中的时间戳和 `token_count` 元数据补足周期起点与周额度。按会话取一次累计值，不叠加历次快照。
+- 仅在需要跨周期基数时，若本机装有标准路径的 64 位 Git for Windows，可使用其现有 libzstd 流式读取 .jsonl.zst，逐个补齐。不会安装依赖或写出解压日志。归档的文件标识、周期时间和基数缓存在计数器目录的 `periods.json`。缺少可核实的记录时显示「—」，不完整合计以「≥」标注，悬停可看缺失数量，占比按已知合计计算。
+- Token 统计包含本机同一数据目录下已索引的归档聊天、子会话及不同账号的记录，不包含未同步或已删除的条目。周额度取本机最新有效快照，多账号共用目录时可能来自最近使用的其他账号。账户额度不等于本机 Token 数、当前上下文占用或费用。
 
 ## 自动识别方式
 
@@ -49,7 +52,7 @@ Windows 上一个小小的本地悬浮窗，自动跟随 Codex 当前聊天：
 - 只有 rollout 顶层 `type: compacted` 计入次数；`response_item / compaction` 单独列为上下文记录，不重复加次数。
 - 数字表示可获得日志中的压缩记录数；已有的历史记录也计入，不是本次启动以来的次数。
 - 支持增量追加、半行等待、并行会话、重复事件去重、重启续读、明文日志轮转和截断。
-- 只处理 `.jsonl`、`.jsonl.数字`、`.jsonl.old`、`.jsonl.bak`。压缩归档（如 `.jsonl.zst`）不会误当成 JSON 读取；如果一个聊天只剩这类归档，会显示“暂无可读日志”，不会伪报为 0 次。Codex 恢复可读日志后会自动统计。
+- 压缩次数只处理 `.jsonl`、`.jsonl.数字`、`.jsonl.old`、`.jsonl.bak`。压缩归档（如 `.jsonl.zst`）不会误当成 JSON 读取；如果一个聊天只剩这类归档，会显示“暂无可读日志”，不会伪报为 0 次。Codex 恢复可读日志后会自动统计。
 - 没有本地日志的云端聊天无法从本机计算。首次运行前已经删除的事件无法恢复。
 - 去重依据是会话 ID + 事件类别 + UTC 时间；有事件 ID 时优先使用事件 ID。无事件 ID、同会话同类同时间的真实独立事件无法区分。
 
@@ -83,7 +86,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 
 自定义日志目录旁需要有 `session_index.jsonl` 才能自动匹配标题。状态目录不能放入 Codex 配置或日志目录。`--scan-once` 可用于无界面的一次性索引检查，结果保存至状态目录的 `scan-result.txt`。
 
-源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。66 项检查覆盖 Token 汇总、会话占比、去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
+源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。86 项检查覆盖额度周期、跨月基数、进度条、 Token 汇总、会话占比、去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
 
 ## English quick start
 
@@ -91,7 +94,7 @@ Download **CodexCompactCounter-Windows.zip** from [Releases](https://github.com/
 
 The small counter follows the selected Codex sidebar chat and moves with the Codex window. Drag the card to reposition it; nearby edges snap on release and the placement is remembered. It appears while a Codex main window is visible, hides when Codex closes or is minimized, and starts automatically at Windows login. Right-click for history or exit. Double-click **Uninstall.cmd** in the installation directory to remove it; count history is preserved.
 
-Current and overall cumulative token counts come from a read-only query of the local Codex thread index, including archived chats. Hover for exact figures. The percentage is the current chat’s share of the local total, not billing or context utilization.
+The green bar shows the latest recorded weekly Codex quota and reset time. The blue bar compares the selected chat’s tokens with local totals for the quota week, calendar month or all time. Incomplete totals show ≥. The optional Git for Windows Zstandard library can recover baselines from compressed logs. The two percentages measure different things.
 
 All application panels share an alpha-composited vector design with smooth corners. The counter is owned by Codex and is not globally topmost. The save-location picker uses the standard Windows dialog.
 

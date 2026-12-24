@@ -65,6 +65,7 @@ class Tests {
    dock=new DockPlacement();var preferred=dock.Position(owner,size,area);dock.Position(owner,size,new Rectangle(0,0,1000,700));Check(dock.Position(owner,size,area)==preferred,"screen clamping does not overwrite preferred attachment");
    Check(dock.Position(new Rectangle(-1600,100,800,600),size,area)==new Point(-792,172),"negative monitor coordinates remain valid");
    UsageChecks.Run(home,a,b,Check);
+   PeriodChecks.Run(home,a,b,Check);
    UiChecks.Run(home,Check);
    Console.WriteLine("ALL "+checks+" CHECKS PASSED");return 0;
   }catch(Exception ex){Console.WriteLine(ex.ToString());return 1;}
@@ -83,9 +84,35 @@ static class UiChecks {
   card.SetPreview("示例聊天",3,previewUsage);
   var labels=Children<System.Windows.Controls.TextBlock>(card).Select(t=>t.Text).ToArray();
   check(labels.Contains("12.5 万")&&labels.Contains("50 万")&&labels.Contains("25%"),"card displays current usage, total and share");
+  card.UpdateLayout();
+  var meter=Children<System.Windows.Controls.ProgressBar>(card).Single(b=>b.IsVisible);
+  var fill=(System.Windows.FrameworkElement)meter.Template.FindName("PART_Indicator",meter);
+  check(meter.IsVisible && meter.Value==25 && Math.Abs(fill.ActualWidth-meter.ActualWidth/4)<1,"card fills one quarter of the displayed track at 25 percent");
+  card.SetPreview("示例聊天",3,new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",1},{"other",99999}}));
+  card.UpdateLayout();
+  check(Math.Abs(meter.Value-0.001)<0.000001 && fill.IsVisible && fill.ActualWidth>=2,"tiny nonzero share remains visible without rounding the actual percentage");
+  card.SetPreview("示例聊天",3,new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",0},{"other",100}}));
+  card.UpdateLayout();
+  check(meter.IsVisible && meter.Value==0 && !fill.IsVisible,"zero share shows an empty track");
+  card.SetPreview("示例聊天",3,new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",100}}));
+  card.UpdateLayout();
+  check(meter.Value==100 && fill.IsVisible && Math.Abs(fill.ActualWidth-meter.ActualWidth)<1,"single chat fills entire track");
   card.SetPreview("示例聊天",3,new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"other",530000}}));
+  check(!meter.IsVisible && meter.Value==0,"unknown chat clears and hides the previous progress bar");
   labels=Children<System.Windows.Controls.TextBlock>(card).Select(t=>t.Text).ToArray();
   check(labels.Contains("—")&&labels.Contains("53 万")&&!labels.Contains("25%"),"missing chat clears old usage without hiding overall total");
+  var allUsage=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",2000},{"other",2000}});
+  allUsage.Limit=new WeeklyLimit{Used=39,Seen=DateTimeOffset.Now.AddMinutes(-1),Reset=DateTimeOffset.Now.AddDays(4)};
+  allUsage.Week=previewUsage;
+  allUsage.Month=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",310},{"other",690}});
+  card.SetPreview("示例聊天",3,allUsage);card.UpdateLayout();
+  var quota=Children<System.Windows.Controls.ProgressBar>(card).Single(b=>b!=meter);
+  check(quota.Value==39&&meter.Value==25&&Children<System.Windows.Controls.TextBlock>(card).Any(t=>t.Text=="剩余 61%"),"account quota and chat share have independent bars");
+  foreach(string tab in new[]{"本月","累计","本周"}){
+   var button=Children<System.Windows.Controls.Button>(card).Single(x=>object.Equals(x.Content,tab));
+   button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+   check(quota.Value==39&&meter.Value==(tab=="本月"?31:tab=="累计"?50:25),"period button changes only the token denominator "+tab);
+  }
   check(card.AllowsTransparency&&card.WindowStyle==System.Windows.WindowStyle.None,"card uses alpha-composited vector surface");
   var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)card.Width,(int)card.Height,96,96,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(card.Content as System.Windows.Media.Visual);var pixels=new byte[(int)card.Width*(int)card.Height*4];bitmap.CopyPixels(pixels,(int)card.Width*4,0);int partial=0;for(int y=8;y<25;y++)for(int x=8;x<25;x++){int alpha=pixels[(y*(int)card.Width+x)*4+3];if(alpha>0&&alpha<255)partial++;}
   check(pixels[3]==0&&partial>0,"rounded corner includes partially transparent edge pixels");
@@ -101,9 +128,15 @@ static class UiChecks {
   var stats=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"a",81},{"b",19}});
   history.RefreshData(data,names,"a",stats);
   check(Children<System.Windows.Controls.TextBlock>(history).Any(t=>t.Text==stats.Detail("b")),"history shows selected chat usage even without compactions");
+  var historyMeter=Children<System.Windows.Controls.ProgressBar>(history).Single();
+  check(historyMeter.IsVisible && historyMeter.Value==19,"history meter follows selection instead of the active chat");
   stats=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"a",81},{"b",20}});
   history.RefreshData(data,names,"a",stats);
   check(lists[0].SelectedIndex==1&&Children<System.Windows.Controls.TextBlock>(history).Any(t=>t.Text==stats.Detail("b")),"usage refresh preserves selection and updates exact figures");
+  check(Math.Abs(historyMeter.Value-2000.0/101)<0.00001,"history meter refreshes using the new denominator");
+  var allButton=Children<System.Windows.Controls.Button>(history).Single(button=>object.Equals(button.Content,"全部"));
+  allButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+  check(Math.Abs(historyMeter.Value-8100.0/101)<0.00001,"all events view restores active chat share");
   var export=new CompactCounter.ExportWindow(history,data.Events);export.Show();export.UpdateLayout();check(export.AllowsTransparency&&!export.Topmost&&export.Owner==history,"export panel shares appearance and owner hierarchy");export.Close();var notice=new CompactCounter.NoticeWindow(history,"无法保存","请选择可写入的位置。");notice.Show();notice.UpdateLayout();check(notice.Owner==history&&!notice.Topmost,"nested notice stays in its application window group");notice.Close();history.Close();card.Close();owner.Close();
  }
 }
@@ -137,5 +170,48 @@ static class UsageChecks {
   check(zero.Short(a)=="0"&&zero.Short(null)=="0"&&zero.Share(a)==""&&zero.Short("missing")=="—","zero differs from unavailable and has no undefined percentage");
   File.WriteAllText(Path.Combine(parent,"state_11.sqlite"),"invalid");
   check(TokenIndex.Read(parent).Status!=""&&TokenIndex.Read(parent).Short(null)=="—","unreadable index does not report false zero or reuse previous version");
+ }
+}
+
+static class PeriodChecks {
+ static string Event(DateTimeOffset at,long n,string rates="null"){
+  return "{\"timestamp\":\""+at.UtcDateTime.ToString("O")+"\",\"ordinal\":1,\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":"+n+"},\"last_token_usage\":{\"total_tokens\":123}},\"rate_limits\":"+rates+"}}\n";
+ }
+ static string Rates(DateTimeOffset reset,int percent){
+  return "{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":94,\"window_minutes\":300,\"resets_at\":"+reset.ToUnixTimeSeconds()+"},\"secondary\":{\"used_percent\":"+percent+",\"window_minutes\":10080,\"resets_at\":"+reset.ToUnixTimeSeconds()+"}}";
+ }
+ public static void Run(string home,string a,string b,Action<bool,string> check){
+  var dir=Directory.CreateDirectory(Path.Combine(home,"periods","sessions")).FullName;
+  var now=new DateTimeOffset(new DateTime(2026,12,3,12,0,0,DateTimeKind.Local));
+  var start=now.AddDays(-4);var month=PeriodIndex.MonthStart(now);var reset=start.AddDays(7);
+  string path=Path.Combine(dir,"rollout-"+a+".jsonl");
+  var utf8=new UTF8Encoding(false);
+  string text=Event(start.AddSeconds(-1),100)+Event(start,150);
+  for(int i=0;i<900;i++)text+=Event(start.AddMinutes(i+1),180);
+  text+=Event(month.AddTicks(-1),400)+Event(month,500)+Event(now.AddMinutes(-2),650,Rates(reset,34))+Event(now.AddMinutes(-1),700,Rates(reset,39));
+  File.WriteAllText(path,text+Event(now,800,Rates(reset,88)).TrimEnd(),utf8);
+  var values=new System.Collections.Generic.Dictionary<string,long>{{a,700},{b,200}};
+  var all=new TokenUsage(values);
+  all.Dates[a]=new PeriodDates{Created=start.AddDays(-30).ToUnixTimeSeconds(),Updated=now.ToUnixTimeSeconds()};
+  all.Dates[b]=new PeriodDates{Created=now.AddDays(-1).ToUnixTimeSeconds(),Updated=now.ToUnixTimeSeconds()};
+  File.SetLastWriteTimeUtc(path,now.UtcDateTime);
+  var index=new PeriodIndex(dir);
+  index.Populate(all,now);
+  check(all.Limit!=null&&all.Limit.Used==39&&all.Limit.Reset==reset,"last complete 7-day snapshot wins over 5-hour and partial events");
+  check(all.Week.Total==800&&all.Week.Raw(a)==600&&all.Week.Raw(b)==200,"weekly boundary includes exact reset and excludes prior lifetime tokens");
+  check(all.Month.Total==500&&all.Month.Raw(a)==300,"month starts at local midnight even when the week spans two months");
+  check(all.Total==900&&all.Week.Missing==0&&all.Month.Missing==0,"period calculations preserve lifetime totals");
+  index.Populate(all,now);
+  check(all.Week.Total==800&&all.Month.Total==500,"repeated scans and duplicate usage snapshots do not add consumption");
+  index.Populate(all,reset);
+  check(all.Limit==null&&all.Week.Short(null)=="—","expired quota is not reused after reset");
+  File.WriteAllText(path,Event(now,700,Rates(reset,39)),utf8);
+  File.SetLastWriteTimeUtc(path,now.UtcDateTime);
+  index=new PeriodIndex(dir);index.Populate(all,now);
+  check(all.Week.Missing==1&&all.Week.Short(a)=="—"&&all.Week.Short(null).StartsWith("≥"),"missing baseline is not misreported as zero or lifetime usage");
+  File.WriteAllText(path,Event(now,700,Rates(reset,39).Replace("\"codex\"","\"other\"")),utf8);
+  File.SetLastWriteTimeUtc(path,now.UtcDateTime);
+  new PeriodIndex(dir).Populate(all,now);
+  check(all.Limit==null,"non-Codex rate buckets cannot supply weekly quota");
  }
 }

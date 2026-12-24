@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Collections.Generic;
@@ -7,9 +7,9 @@ namespace CompactCounter {
 // Streaming JSON projection. Unselected string VALUES are skipped, never decoded
 // or accumulated. No chat message, prompt, summary or tool output is retained.
 public sealed class Projection : IDisposable {
-    readonly Stream stream; readonly byte[] buffer = new byte[65536];
+    readonly Stream stream; readonly byte[] buffer;
     int pos, length; public long Offset; public long Limit;
-    public Projection(Stream s, long start, long limit) { stream=s; s.Position=start; Offset=start; Limit=limit; }
+    public Projection(Stream s, long start, long limit) { buffer=new byte[(int)Math.Min(65536,Math.Max(1,limit-start))];stream=s; s.Position=start; Offset=start; Limit=limit; }
     int Peek() { if (Offset>=Limit) return -1; if(pos==length) { length=stream.Read(buffer,0,(int)Math.Min(buffer.Length,Limit-Offset)); pos=0; if(length==0)return -1; } return buffer[pos]; }
     int Take() { int c=Peek(); if(c>=0){pos++;Offset++;} return c; }
     void Space() { while(Peek()==32 || Peek()==9 || Peek()==13) Take(); }
@@ -38,10 +38,29 @@ public sealed class Projection : IDisposable {
     static bool Allowed(string k, bool payload) {
         return payload ? k=="type"||k=="id"||k=="session_id"||k=="turn_id"||k=="event_id"||k=="cli_version"||k=="forked_from_id" : k=="type"||k=="timestamp";
     }
+    // Only descend through the two documented numeric metadata branches.
+    void UsageFields(Dictionary<string,string> d,string path) {
+        Need(123);Space();if(Peek()==125){Take();return;}
+        while(true) {
+            string k=Str(true);Space();Need(58);Space();
+            if(Peek()==123 && ((path=="info"&&k=="total_token_usage") ||
+                (path=="rate_limits"&&(k=="primary"||k=="secondary"))))UsageFields(d,k);
+            else if(path=="rate_limits"&&k=="limit_id"&&Peek()==34)d["limit_id"]=Str(true);
+            else if(((path=="total_token_usage"&&k=="total_tokens") ||
+                    ((path=="primary"||path=="secondary")&&(k=="used_percent"||k=="window_minutes"||k=="resets_at")))
+                    && Peek()>=48&&Peek()<=57) {
+                var b=new StringBuilder();
+                while((Peek()>=48&&Peek()<=57)||Peek()==46){if(b.Length>28)throw new FormatException();b.Append((char)Take());}
+                d[path+"."+k]=b.ToString();
+            }else Skip(0);
+            Space();if(Peek()==125){Take();return;}Need(44);Space();
+        }
+    }
     void Obj(Dictionary<string,string> d, bool payload) {
         Need(123);Space();if(Peek()==125){Take();return;}
         while(true){string k=Str(true);Space();Need(58);Space();
             if(!payload && k=="payload" && Peek()==123)Obj(d,true);
+            else if(payload && (k=="info"||k=="rate_limits") && Peek()==123 && Get(d,"p.type")=="token_count")UsageFields(d,k);
             else if(Allowed(k,payload)&&Peek()==34)d[(payload?"p.":"")+k]=Str(true);
             else Skip(0);
             Space();if(Peek()==125){Take();return;}Need(44);Space();

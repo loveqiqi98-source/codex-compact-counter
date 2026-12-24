@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Rectangle=System.Drawing.Rectangle;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -37,6 +37,19 @@ public static class Ui {
  public static void Theme(FrameworkElement target){
   target.Resources["Surface"]=Surface;target.Resources["Ink"]=Text;target.Resources["Muted"]=Muted;target.Resources["Line"]=Line;target.Resources["Hover"]=Hover;target.Resources["Tint"]=Tint;target.Resources["Accent"]=Accent;
   var styles=(ResourceDictionary)XamlReader.Parse(@"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+   <Style TargetType='ProgressBar'>
+    <Setter Property='Height' Value='7'/>
+    <Setter Property='UseLayoutRounding' Value='False'/>
+    <Setter Property='Foreground' Value='{DynamicResource Accent}'/>
+    <Setter Property='Background' Value='{DynamicResource Line}'/>
+    <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ProgressBar'>
+     <Grid x:Name='PART_Track'>
+      <Border CornerRadius='4' Background='{TemplateBinding Background}'/>
+      <Border x:Name='PART_Indicator' MinWidth='2' HorizontalAlignment='Left' CornerRadius='4' Background='{TemplateBinding Foreground}'/>
+     </Grid>
+     <ControlTemplate.Triggers><Trigger Property='Value' Value='0'><Setter TargetName='PART_Indicator' Property='Visibility' Value='Hidden'/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style>
    <Style TargetType='Button'><Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='Background' Value='Transparent'/><Setter Property='Padding' Value='12,8'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontSize' Value='12'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='box' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='box' Property='Background' Value='{DynamicResource Hover}'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='box' Property='Background' Value='{DynamicResource Tint}'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='box' Property='BorderBrush' Value='{DynamicResource Accent}'/><Setter TargetName='box' Property='BorderThickness' Value='1'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
    <Style TargetType='TextBox'><Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='Background' Value='{DynamicResource Surface}'/><Setter Property='BorderBrush' Value='{DynamicResource Line}'/><Setter Property='Padding' Value='12,8'/><Setter Property='FontSize' Value='13'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='TextBox'><Border x:Name='box' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='9' Padding='{TemplateBinding Padding}'><Grid><ScrollViewer x:Name='PART_ContentHost'/><TextBlock x:Name='watermark' Text='{TemplateBinding Tag}' Foreground='{DynamicResource Muted}' Visibility='Collapsed' IsHitTestVisible='False'/></Grid></Border><ControlTemplate.Triggers><Trigger Property='Text' Value=''><Setter TargetName='watermark' Property='Visibility' Value='Visible'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='box' Property='BorderBrush' Value='{DynamicResource Accent}'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
    <Style TargetType='ListBox'><Setter Property='Background' Value='Transparent'/><Setter Property='BorderThickness' Value='0'/><Setter Property='ScrollViewer.HorizontalScrollBarVisibility' Value='Disabled'/><Setter Property='ScrollViewer.CanContentScroll' Value='True'/><Setter Property='VirtualizingStackPanel.IsVirtualizing' Value='True'/></Style>

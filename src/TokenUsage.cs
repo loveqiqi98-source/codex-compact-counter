@@ -12,6 +12,12 @@ namespace CompactCounter {
 // cumulative totals, including archived chats, so never add successive reads.
 public sealed class TokenUsage {
     readonly Dictionary<string,long> values;
+    internal readonly Dictionary<string,PeriodDates> Dates=new Dictionary<string,PeriodDates>();
+    public WeeklyLimit Limit;
+    public TokenUsage Week,Month;
+    public int Missing;
+    public TokenUsage For(int period){return period==0?Week??this:period==1?Month??this:this;}
+    internal long Raw(string id){return values[id];}
     public readonly decimal Total;
     public readonly string Status;
     public IEnumerable<string> Ids { get { return values.Keys; } }
@@ -25,6 +31,9 @@ public sealed class TokenUsage {
     }
     public bool Has(string id) { return values.ContainsKey(id); }
     public bool SameRows(TokenUsage other) {
+        if(WeeklyLimit.Key(Limit)!=WeeklyLimit.Key(other.Limit) || Missing!=other.Missing)return false;
+        if((Week==null)!=(other.Week==null)||(Month==null)!=(other.Month==null))return false;
+        if(Week!=null&&!Week.SameRows(other.Week) || Month!=null&&!Month.SameRows(other.Month))return false;
         if(Status!=other.Status || Total!=other.Total || Count!=other.Count)return false;
         foreach(var row in values) {
             long n;
@@ -40,23 +49,28 @@ public sealed class TokenUsage {
     static string Exact(decimal n) {return n.ToString("N0",CultureInfo.InvariantCulture);}
     public string Short(string id) {
         if(Status!="")return "—";
-        if(id==null)return Format(Total);
+        if(id==null)return (Missing>0?"≥ ":"")+Format(Total);
         long n;return values.TryGetValue(id,out n)?Format(n):"—";
     }
-    public string Share(string id) {
+    public decimal? Percent(string id) {
         long n;
-        if(Total==0 || id==null || !values.TryGetValue(id,out n))return "";
-        decimal share=n*100m/Total;
+        if(Status!="" || Total==0 || id==null || !values.TryGetValue(id,out n))return null;
+        return n*100m/Total;
+    }
+    public string Share(string id) {
+        decimal? percent=Percent(id);
+        if(!percent.HasValue)return "";
+        decimal share=percent.Value;
         return (share>0 && share<0.01m?"<0.01":share.ToString("0.##",CultureInfo.InvariantCulture))+"%";
     }
     public string Detail(string id) {
         if(Status!="")return Status;
-        if(id==null)return "本机全部 "+Exact(Total)+" Token（含归档）";
+        if(id==null)return Missing>0?"已统计 "+Exact(Total)+" Token，缺 "+Missing+" 个会话":"本机全部 "+Exact(Total)+" Token（含归档）";
         long n;
         if(!values.TryGetValue(id,out n))return id==""?"当前聊天尚未识别":"暂无本地用量记录";
         string text=Exact(n)+" Token";
         if(Total==0)return text;
-        return text+"  ·  占全部 "+Share(id);
+        return text+(Missing>0?"  ·  占已统计用量 ":"  ·  占全部 ")+Share(id);
     }
 }
 
@@ -89,17 +103,24 @@ public static class TokenIndex {
         IntPtr db=IntPtr.Zero,stmt=IntPtr.Zero;
         try {
             if(sqlite3_open_v2(Utf8(path),out db,ReadOnly,IntPtr.Zero)!=0)throw new IOException();
-            if(sqlite3_prepare_v2(db,Utf8("SELECT id, tokens_used FROM threads"),-1,out stmt,IntPtr.Zero)!=0)throw new IOException();
+            bool dated=sqlite3_prepare_v2(db,Utf8("SELECT id,tokens_used,created_at,updated_at FROM threads"),-1,out stmt,IntPtr.Zero)==0;
+            if(!dated && sqlite3_prepare_v2(db,Utf8("SELECT id, tokens_used FROM threads"),-1,out stmt,IntPtr.Zero)!=0)throw new IOException();
             var rows=new Dictionary<string,long>();
+            var dates=new Dictionary<string,PeriodDates>();
             int result;
             while((result=sqlite3_step(stmt))==Row) {
                 if(sqlite3_column_type(stmt,1)!=Integer)continue;
                 string id=Engine.ValidId(Marshal.PtrToStringUni(sqlite3_column_text16(stmt,0)));
                 long n=sqlite3_column_int64(stmt,1);
-                if(id!="" && n>=0)rows[id]=n;
+                if(id=="" || n<0)continue;
+                rows[id]=n;
+                if(dated && sqlite3_column_type(stmt,2)==Integer && sqlite3_column_type(stmt,3)==Integer)
+                    dates[id]=new PeriodDates{Created=sqlite3_column_int64(stmt,2),Updated=sqlite3_column_int64(stmt,3)};
             }
             if(result!=Done)throw new IOException(); // Never publish a partial scan.
-            return new TokenUsage(rows);
+            var resultUsage=new TokenUsage(rows);
+            foreach(var row in dates)resultUsage.Dates[row.Key]=row.Value;
+            return resultUsage;
         } finally {
             if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);
             if(db!=IntPtr.Zero)sqlite3_close(db);

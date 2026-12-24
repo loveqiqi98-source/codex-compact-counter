@@ -18,7 +18,67 @@ public sealed class CounterSnapshot {
  public Dictionary<string,int> Counts=new Dictionary<string,int>();public HashSet<string> Complete=new HashSet<string>();
  public List<Entry> Events=new List<Entry>();public string Warning="";public bool Running=true;
 }
+static class UsageBar {
+ public static void Update(ProgressBar bar,TokenUsage data,string id,string label){
+  decimal? percent=data.Percent(id);
+  bar.Value=(double)percent.GetValueOrDefault();
+  bar.Visibility=percent.HasValue?Visibility.Visible:Visibility.Hidden;
+  if(!percent.HasValue)return;
+  var name=label+(data.Missing>0?"占已统计 Token 的 ":"占本机全部 Token 的 ")+data.Share(id);
+  System.Windows.Automation.AutomationProperties.SetName(bar,name);
+  bar.ToolTip=name+Environment.NewLine+data.Detail(null);
+ }
+}
+sealed class PeriodPicker : Grid {
+ readonly Button[] choices=new Button[3];
+ public int Index {get;private set;}
+ public event Action Changed;
+ public PeriodPicker(){
+  string[] labels={"本周","本月","累计"};
+  for(int i=0;i<3;i++){
+   int index=i;
+   ColumnDefinitions.Add(new ColumnDefinition());
+   var b=Ui.Button(labels[i],()=>Select(index));
+   b.FontSize=11;b.Padding=new Thickness(3,2,3,2);b.Margin=new Thickness(2);choices[i]=b;
+   Grid.SetColumn(b,i);Children.Add(b);
+  }
+  Select(0);
+ }
+ public void Select(int index){
+  Index=index;
+  for(int i=0;i<choices.Length;i++){
+   choices[i].Background=i==index?Ui.Surface:Brushes.Transparent;
+   choices[i].Foreground=i==index?Ui.Accent:Ui.Muted;
+   choices[i].FontWeight=i==index?FontWeights.SemiBold:FontWeights.Normal;
+  }
+  if(Changed!=null)Changed();
+ }
+ public Border Panel(){Background=Brushes.Transparent;return new Border{Child=this,CornerRadius=new CornerRadius(9),Background=Ui.Hover,Height=27};}
+}
+sealed class QuotaPanel : StackPanel {
+ readonly TextBlock title=Ui.Label("周额度",12,Ui.Text),remaining=Ui.Label("",11,Ui.Muted),reset=Ui.Label("",10,Ui.Muted);
+ readonly ProgressBar meter=new ProgressBar{Margin=new Thickness(0,6,0,5)};
+ public QuotaPanel(){
+  var line=new DockPanel();DockPanel.SetDock(remaining,Dock.Right);line.Children.Add(remaining);line.Children.Add(title);
+  title.FontWeight=FontWeights.SemiBold;
+  Children.Add(line);Children.Add(meter);Children.Add(reset);
+ }
+ public void Update(WeeklyLimit limit){
+  bool known=limit!=null && limit.Current(DateTimeOffset.Now);
+  meter.Value=known?(double)limit.Used:0;
+  meter.Visibility=known?Visibility.Visible:Visibility.Collapsed;
+  title.Text=known?"周额度   已用 "+limit.Used.ToString("0.##")+"%":"周额度暂不可用";
+  remaining.Text=known?"剩余 "+(100-limit.Used).ToString("0.##")+"%":"";
+  reset.Text=known?limit.Reset.ToLocalTime().ToString("MM/dd HH:mm")+" 重置  ·  总额度 100%":"等待 Codex 更新额度记录";
+  ToolTip=known?"周额度周期  "+limit.Start.ToLocalTime().ToString("MM/dd HH:mm")+" – "+limit.Reset.ToLocalTime().ToString("MM/dd HH:mm")+
+    Environment.NewLine+"最近记录  "+limit.Seen.ToLocalTime().ToString("MM/dd HH:mm:ss")+Environment.NewLine+"额度按账户记录显示，无法换算成固定 Token 数。":reset.Text;
+  System.Windows.Automation.AutomationProperties.SetName(meter,title.Text+"，"+remaining.Text);
+ }
+}
 public sealed class LiteWindow : SurfaceWindow {
+ readonly ProgressBar usageBar=new ProgressBar{VerticalAlignment=VerticalAlignment.Bottom};
+ readonly PeriodPicker periods=new PeriodPicker();
+ readonly QuotaPanel quota=new QuotaPanel();
  readonly TextBlock share=Ui.Label("",10,Ui.Accent);
  readonly TextBlock currentTokens=Ui.Label("—",15,Ui.Text),allTokens=Ui.Label("—",15,Ui.Text);
  volatile TokenUsage usage=new TokenUsage("正在读取本机用量…");
@@ -30,16 +90,22 @@ public sealed class LiteWindow : SurfaceWindow {
  volatile ActiveResult active=new ActiveResult();volatile CounterSnapshot snapshot=new CounterSnapshot();volatile Dictionary<string,string> names=new Dictionary<string,string>();
  DockPlacement placement;HistoryWindow history;MenuWindow menu;bool dragging;IntPtr dragOwner,lastOwner;Drawing.Rectangle lastOwnerBounds;Drawing.Size lastSize;string rendered="";
  public LiteWindow(Engine e):this(e,false){}
- public LiteWindow(Engine e,bool isPreview):base(280,210){
+ public LiteWindow(Engine e,bool isPreview):base(280,314){
   engine=e;preview=isPreview;placementPath=Path.Combine(Path.GetDirectoryName(e.StatePath),"window.json");placement=DockPlacement.Load(placementPath);Title="压缩计数 · 自动";
   ContentGrid.Margin=new Thickness(18,12,12,15);ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(24)});ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(32)});ContentGrid.RowDefinitions.Add(new RowDefinition());
-  ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(58)});
+  ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(66)});
+  ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(33)});
+  ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(63)});
+  quota.Margin=new Thickness(0,4,6,0);Grid.SetRow(quota,3);ContentGrid.Children.Add(quota);
+  var tabs=periods.Panel();tabs.Margin=new Thickness(0,0,6,0);
+  Grid.SetRow(tabs,4);ContentGrid.Children.Add(tabs);
+  periods.Changed+=()=>{renderedUsage=null;Render();};
   var metrics=new Grid{Margin=new Thickness(0,5,6,0)};
   metrics.ColumnDefinitions.Add(new ColumnDefinition());metrics.ColumnDefinitions.Add(new ColumnDefinition());
-  var divider=new Border{Height=1,Background=Ui.Line,VerticalAlignment=VerticalAlignment.Top};
-  Grid.SetColumnSpan(divider,2);metrics.Children.Add(divider);
+  usageBar.Foreground=share.Foreground=Ui.Dark?Brushes.LightSteelBlue:Brushes.SteelBlue;
   AddMetric(metrics,0,"当前 Token",currentTokens);AddMetric(metrics,1,"全部 Token",allTokens);
-  Grid.SetRow(metrics,3);ContentGrid.Children.Add(metrics);
+  Grid.SetColumnSpan(usageBar,2);metrics.Children.Add(usageBar);
+  Grid.SetRow(metrics,5);ContentGrid.Children.Add(metrics);
   var header=new Grid();header.ColumnDefinitions.Add(new ColumnDefinition());header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(28)});header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(28)});header.Children.Add(Ui.Label("压缩计数",11,Ui.Muted));
   var more=Ui.Button("···",ShowMenu);more.Padding=new Thickness(0);more.FontSize=17;more.ToolTip="历史记录与选项";System.Windows.Automation.AutomationProperties.SetName(more,"打开计数器菜单");Grid.SetColumn(more,1);header.Children.Add(more);
   var hide=Ui.Button("×",Close);hide.Padding=new Thickness(0);hide.FontSize=17;hide.ToolTip="本次隐藏";System.Windows.Automation.AutomationProperties.SetName(hide,"本次隐藏计数器");Grid.SetColumn(hide,2);header.Children.Add(hide);ContentGrid.Children.Add(header);
@@ -58,10 +124,11 @@ public sealed class LiteWindow : SurfaceWindow {
   Closed+=(s,a)=>{renderTimer.Stop();followTimer.Stop();stop.Set();refresh.Set();if(menu!=null&&!menu.IsDisposed)menu.Close();if(history!=null&&!history.IsDisposed)history.Close();};
  }
  void AddMetric(Grid grid,int col,string label,TextBlock number){
-  var box=new StackPanel{Margin=new Thickness(col==0?0:10,9,0,0)};
+  var box=new StackPanel{Margin=new Thickness(col==0?0:10,5,0,0)};
   var caption=new StackPanel{Orientation=Orientation.Horizontal};
   caption.Children.Add(Ui.Label(label,11,Ui.Muted));
   if(col==0){share.Margin=new Thickness(6,0,0,0);caption.Children.Add(share);}
+  if(col==1){caption.HorizontalAlignment=HorizontalAlignment.Right;number.HorizontalAlignment=HorizontalAlignment.Right;}
   box.Children.Add(caption);
   number.FontWeight=FontWeights.SemiBold;number.Margin=new Thickness(0,2,0,0);
   box.Children.Add(number);Grid.SetColumn(box,col);grid.Children.Add(box);
@@ -69,8 +136,10 @@ public sealed class LiteWindow : SurfaceWindow {
  void WatchUsage(){
   string home=Path.GetDirectoryName(engine.Data.Root.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar));
   if(String.IsNullOrEmpty(home)){usage=new TokenUsage("未找到本机用量索引");return;}
+  var periodsIndex=new PeriodIndex(engine.Data.Root,Path.GetDirectoryName(engine.StatePath));
   while(!stop.WaitOne(0)){
    var next=TokenIndex.Read(home);
+   periodsIndex.Populate(next,DateTimeOffset.Now);
    if(!next.SameRows(usage))usage=next;
    stop.WaitOne(5000);
   }
@@ -91,12 +160,15 @@ public sealed class LiteWindow : SurfaceWindow {
  void Render(){var a=active;var s=snapshot;string title=a.Id==""?a.Status:a.Title,value="—";int n;bool numeric=false;
   if(!s.Running)value="监控已停止";else if(a.Id!=""&&s.Counts.TryGetValue(a.Id,out n)){numeric=s.Complete.Contains(a.Id);value=numeric?n.ToString():"统计中…";}else if(a.Id!="")value="暂无可读日志";
   string key=title+"|"+value+"|"+s.Warning;if(key!=rendered){chat.Text=title;chat.ToolTip=title;count.Text=value;count.FontSize=numeric?(value.Length>4?25:36):value=="—"?32:13;unit.Visibility=numeric?Visibility.Visible:Visibility.Collapsed;status.Text=numeric?"● 自动跟随":s.Running?"等待会话":"监控停止";status.Foreground=numeric?Ui.Accent:Ui.Muted;badge.Background=numeric?Ui.Tint:Ui.Hover;badge.ToolTip=s.Warning!=""?s.Warning:"拖动卡片调整位置";System.Windows.Automation.AutomationProperties.SetName(count,numeric?"压缩 "+value+" 次":value);rendered=key;}
-  var u=usage;
+  var allUsage=usage;
+  var u=allUsage.For(periods.Index);
   if(renderedUsage!=u||renderedId!=a.Id){
+   quota.Update(allUsage.Limit);
+   UsageBar.Update(usageBar,u,a.Id,"当前聊天");
    share.Text=u.Share(a.Id);ShowMetric(currentTokens,u,a.Id);ShowMetric(allTokens,u,null);
    renderedUsage=u;renderedId=a.Id;
   }
-  if(history!=null&&!history.IsDisposed)history.RefreshData(s,names,a.Id,u);
+  if(history!=null&&!history.IsDisposed)history.RefreshData(s,names,a.Id,allUsage);
  }
  void SavePlacement(){try{placement.Save(placementPath);}catch{chat.ToolTip="位置暂未保存，请检查计数器状态目录权限。";}}
  void Follow(bool force){if(dragging||preview||Handle==IntPtr.Zero)return;var h=active.Window;Drawing.Rectangle owner,box;if(!NativeWindow.Bounds(h,out owner)||!NativeWindow.Bounds(Handle,out box))return;
@@ -109,7 +181,7 @@ public sealed class LiteWindow : SurfaceWindow {
  void Place(){Drawing.Rectangle owner,box;if(NativeWindow.Bounds(active.Window,out owner)&&NativeWindow.Bounds(Handle,out box)){placement=DockPlacement.Default(owner,box.Size,NativeWindow.WorkArea(active.Window));SavePlacement();Follow(true);}}
  protected override bool HandleSurfaceKey(KeyEventArgs e){if(menu!=null&&!menu.IsDisposed&&menu.HandleMenuKey(e.Key,Keyboard.Modifiers))return true;return base.HandleSurfaceKey(e);}
  void ShowMenu(){if(menu!=null&&!menu.IsDisposed){menu.Close();return;}Activate();menu=new MenuWindow(this,ShowHistory,Place,Close,()=>System.Windows.Forms.Application.Exit());menu.Left=Left+Width-menu.Width-8;menu.Top=Top+40;menu.Show();}
- void ShowHistory(){if(history==null||history.IsDisposed){history=new HistoryWindow();history.Owner=this;}history.RefreshData(snapshot,names,active.Id,usage);history.Show();history.Activate();}
+ void ShowHistory(){if(history==null||history.IsDisposed){history=new HistoryWindow();history.Owner=this;history.SetPeriod(periods.Index);}history.RefreshData(snapshot,names,active.Id,usage);history.Show();history.Activate();}
  public void SetPreview(string title,int value,TokenUsage previewUsage=null){if(previewUsage!=null)usage=previewUsage;active=new ActiveResult{Id="preview",Title=title};var data=new CounterSnapshot();data.Counts["preview"]=value;data.Complete.Add("preview");snapshot=data;Render();}
 }
 public sealed class MenuWindow : SurfaceWindow {
@@ -136,6 +208,11 @@ public sealed class MenuWindow : SurfaceWindow {
 }
 public sealed class HistoryWindow : SurfaceWindow {
  readonly ListBox sessions=new ListBox(),events=new ListBox();readonly TextBox search=new TextBox();readonly TextBlock heading=Ui.Label("全部事件",17,Ui.Text),summary=Ui.Label("",11,Ui.Muted),status=Ui.Label("只读本地记录",11,Ui.Muted),empty=Ui.Label("暂无记录",13,Ui.Muted);
+ readonly ProgressBar usageBar=new ProgressBar{VerticalAlignment=VerticalAlignment.Bottom};
+ readonly PeriodPicker periods=new PeriodPicker();
+ TokenUsage allUsage;
+ public void SetPeriod(int index){periods.Select(index);}
+ readonly TextBlock currentShare=Ui.Label("",12,Ui.Accent);
  readonly TextBlock usageLine=Ui.Label("",12,Ui.Accent);
  readonly Dictionary<string,TextBlock> usageRows=new Dictionary<string,TextBlock>();
  TokenUsage usage=new TokenUsage("正在读取本机用量…");
@@ -146,24 +223,37 @@ public sealed class HistoryWindow : SurfaceWindow {
   var left=new Grid{Margin=new Thickness(0,0,12,0)};left.RowDefinitions.Add(new RowDefinition{Height=new GridLength(42)});left.RowDefinitions.Add(new RowDefinition{Height=new GridLength(36)});left.RowDefinitions.Add(new RowDefinition());columns.Children.Add(left);search.Margin=new Thickness(4,0,4,4);search.Tag="搜索会话或 ID";search.ToolTip="输入会话名称或 ID";System.Windows.Automation.AutomationProperties.SetName(search,"搜索会话名称或 ID");search.TextChanged+=(s,a)=>Rebuild();left.Children.Add(search);summary.Margin=new Thickness(12,0,4,0);Grid.SetRow(summary,1);left.Children.Add(summary);Grid.SetRow(sessions,2);left.Children.Add(sessions);
   sessions.SelectionChanged+=(s,a)=>{if(!rebuilding&&sessions.SelectedItem is ListBoxItem){selected=(string)((ListBoxItem)sessions.SelectedItem).Tag;RebuildEvents();}};
   var line=new Border{Background=Ui.Line};Grid.SetColumn(line,1);columns.Children.Add(line);
-  var right=new Grid{Margin=new Thickness(18,0,0,0)};right.RowDefinitions.Add(new RowDefinition{Height=new GridLength(42)});right.RowDefinitions.Add(new RowDefinition{Height=new GridLength(28)});right.RowDefinitions.Add(new RowDefinition());Grid.SetColumn(right,2);columns.Children.Add(right);
+  var right=new Grid{Margin=new Thickness(18,0,0,0)};right.RowDefinitions.Add(new RowDefinition{Height=new GridLength(42)});right.RowDefinitions.Add(new RowDefinition{Height=new GridLength(50)});right.RowDefinitions.Add(new RowDefinition());Grid.SetColumn(right,2);columns.Children.Add(right);
   var bar=new Grid();bar.ColumnDefinitions.Add(new ColumnDefinition());bar.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});bar.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});bar.Children.Add(heading);var all=Ui.Button("全部",()=>{selected="";sessions.SelectedItem=null;RebuildEvents();});Grid.SetColumn(all,1);bar.Children.Add(all);var export=Ui.Button("导出 CSV",()=>{if(data!=null)new ExportWindow(this,VisibleEvents().ToList()).ShowDialog();});export.Background=Ui.Tint;export.Margin=new Thickness(6,0,0,0);Grid.SetColumn(export,2);bar.Children.Add(export);right.Children.Add(bar);
-  Grid.SetRow(usageLine,1);right.Children.Add(usageLine);Grid.SetRow(events,2);right.Children.Add(events);empty.HorizontalAlignment=HorizontalAlignment.Center;Grid.SetRow(empty,2);right.Children.Add(empty);
+  var selector=periods.Panel();selector.Width=146;selector.Margin=new Thickness(6,0,6,0);
+  bar.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});Grid.SetColumn(selector,1);Grid.SetColumn(all,2);Grid.SetColumn(export,3);bar.Children.Add(selector);
+  periods.Changed+=()=>{if(allUsage!=null){usage=allUsage.For(periods.Index);UpdateUsage();}};
+  usageBar.Foreground=usageLine.Foreground=currentShare.Foreground=Ui.Dark?Brushes.LightSteelBlue:Brushes.SteelBlue;
+  var usageBox=new Grid{Margin=new Thickness(0,3,8,12)};
+  var details=new DockPanel{VerticalAlignment=VerticalAlignment.Top};
+  DockPanel.SetDock(currentShare,Dock.Right);details.Children.Add(currentShare);details.Children.Add(usageLine);
+  usageBox.Children.Add(details);usageBox.Children.Add(usageBar);
+  Grid.SetRow(usageBox,1);right.Children.Add(usageBox);Grid.SetRow(events,2);right.Children.Add(events);empty.HorizontalAlignment=HorizontalAlignment.Center;Grid.SetRow(empty,2);right.Children.Add(empty);
   status.Margin=new Thickness(26,0,20,0);Grid.SetRow(status,2);ContentGrid.Children.Add(status);
  }
  string ChatName(string id){string n;return names.TryGetValue(id,out n)?n:id;}
  public void RefreshData(CounterSnapshot d,Dictionary<string,string> n,string a,TokenUsage next=null){
+  if(next!=null){allUsage=next;next=next.For(periods.Index);}
   bool usageChanged=next!=null&&next!=usage;
-  bool idsChanged=usageChanged&&(usage.Count!=next.Count||next.Ids.Any(id=>!usage.Has(id)));
+  bool idsChanged=next!=null && (lastIds!=allUsage && (lastIds==null || lastIds.Count!=allUsage.Count||allUsage.Ids.Any(id=>!lastIds.Has(id))));
+  lastIds=allUsage;
   if(usageChanged)usage=next;
-  if(data==d && names==n && active==a && !usageChanged)return;
+  if(data==d && names==n && active==a && !usageChanged && !idsChanged)return;
   data=d;names=n;active=a;int titleHash=17;foreach(var pair in n)titleHash=unchecked(titleHash*31+pair.Key.GetHashCode()+pair.Value.GetHashCode());string sig=d.Events.Count+"|"+d.Counts.Count+"|"+d.Complete.Count+"|"+titleHash+"|"+a+"|"+d.Warning;if(sig!=signature||idsChanged){signature=sig;Rebuild();}
   else if(usageChanged)UpdateUsage();
  }
- TokenUsage lastRows;
+ TokenUsage lastRows,lastIds;
  void UpdateUsage(){
   usageLine.Text=usage.Detail(selected==""?null:selected);
   usageLine.ToolTip=usage.Detail(null);
+  string id=selected==""?active:selected;
+  currentShare.Text=selected=="" && usage.Percent(id).HasValue?"当前聊天 "+usage.Share(id):"";
+  UsageBar.Update(usageBar,usage,id,selected==""?"当前聊天":"所选聊天");
   if(lastRows==usage)return;
   lastRows=usage;
   foreach(var pair in usageRows){
@@ -172,7 +262,7 @@ public sealed class HistoryWindow : SurfaceWindow {
   }
  }
  string SessionSubtitle(string id){if(id==active)return "当前聊天";var last=data.Events.Where(x=>x.Session==id&&x.Kind=="compacted").OrderByDescending(x=>x.Time).FirstOrDefault();DateTimeOffset date;if(last!=null&&DateTimeOffset.TryParse(last.Time,out date))return "上次压缩 "+date.ToLocalTime().ToString("MM-dd HH:mm");return data.Complete.Contains(id)?"尚无压缩记录":"未索引";}
- void Rebuild(){if(data==null)return;rebuilding=true;sessions.Items.Clear();usageRows.Clear();lastRows=null;var ids=names.Keys.Concat(data.Counts.Keys).Concat(usage.Ids).Distinct().Where(x=>ChatName(x).IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0||x.Contains(search.Text)).OrderByDescending(x=>x==active).ThenBy(ChatName).ToArray();foreach(var id in ids){int n;string value=data.Counts.TryGetValue(id,out n)?data.Complete.Contains(id)?n+" 次":"统计中":"未索引";var row=new Grid();row.ColumnDefinitions.Add(new ColumnDefinition());row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});var text=new StackPanel();var name=Ui.Label(ChatName(id),12,Ui.Text);name.ToolTip=ChatName(id);text.Children.Add(name);var sub=Ui.Label(SessionSubtitle(id),10,Ui.Muted);sub.Margin=new Thickness(0,5,8,0);sub.ToolTip=id;text.Children.Add(sub);row.Children.Add(text);var stats=new StackPanel{Margin=new Thickness(8,0,0,0)};
+ void Rebuild(){if(data==null)return;rebuilding=true;sessions.Items.Clear();usageRows.Clear();lastRows=null;var ids=names.Keys.Concat(data.Counts.Keys).Concat((allUsage??usage).Ids).Distinct().Where(x=>ChatName(x).IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0||x.Contains(search.Text)).OrderByDescending(x=>x==active).ThenBy(ChatName).ToArray();foreach(var id in ids){int n;string value=data.Counts.TryGetValue(id,out n)?data.Complete.Contains(id)?n+" 次":"统计中":"未索引";var row=new Grid();row.ColumnDefinitions.Add(new ColumnDefinition());row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});var text=new StackPanel();var name=Ui.Label(ChatName(id),12,Ui.Text);name.ToolTip=ChatName(id);text.Children.Add(name);var sub=Ui.Label(SessionSubtitle(id),10,Ui.Muted);sub.Margin=new Thickness(0,5,8,0);sub.ToolTip=id;text.Children.Add(sub);row.Children.Add(text);var stats=new StackPanel{Margin=new Thickness(8,0,0,0)};
    var amount=Ui.Label(value,12,Ui.Accent);amount.HorizontalAlignment=HorizontalAlignment.Right;stats.Children.Add(amount);
    var tokens=Ui.Label("",10,Ui.Muted);tokens.HorizontalAlignment=HorizontalAlignment.Right;tokens.Margin=new Thickness(0,5,0,0);stats.Children.Add(tokens);
    usageRows[id]=tokens;Grid.SetColumn(stats,1);row.Children.Add(stats);var item=new ListBoxItem{Content=row,Tag=id};System.Windows.Automation.AutomationProperties.SetName(item,ChatName(id)+"，"+value);sessions.Items.Add(item);if(id==selected)item.IsSelected=true;}summary.Text=ids.Length+" 个会话";rebuilding=false;RebuildEvents();status.Text=data.Warning!=""?data.Warning:"本机累计用量含归档聊天  ·  事件按本地时间显示";}
