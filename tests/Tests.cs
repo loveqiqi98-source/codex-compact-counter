@@ -107,6 +107,38 @@ static class UiChecks {
   allUsage.Month=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",310},{"other",690}});
   card.SetPreview("示例聊天",3,allUsage);card.UpdateLayout();
   var quota=Children<System.Windows.Controls.ProgressBar>(card).Single(b=>b!=meter);
+  var panel=Children<QuotaPanel>(card).Single();
+  var cutoff=allUsage.Limit.Reset;
+  var alarm=new ReminderState();
+  var cycle=new WeeklyLimit{Reset=cutoff,Seen=cutoff.AddDays(-6),Used=80};
+  check(alarm.Due(cycle,cutoff.AddHours(-25))==0&&alarm.Due(cycle,cutoff.AddHours(-24))==1,"weekly notice begins at 24 hours");
+  alarm.Deadline=cutoff.ToUnixTimeSeconds();alarm.Stage=1;
+  check(alarm.Due(cycle,cutoff.AddHours(-4))==0&&alarm.Due(cycle,cutoff.AddHours(-1))==2,"one hour reminder follows once after day reminder");
+  alarm.Stage=2;
+  var persisted=new System.Web.Script.Serialization.JavaScriptSerializer();
+  alarm=persisted.Deserialize<ReminderState>(persisted.Serialize(alarm));
+  check(alarm.Due(cycle,cutoff.AddMinutes(-3))==0&&alarm.Due(cycle,cutoff)==0,"restarting and reaching expiry do not replay alerts");
+  var later=new WeeklyLimit{Reset=cutoff.AddDays(7),Seen=cutoff.AddHours(2)};
+  check(alarm.Due(later,later.Reset.AddMinutes(-5))==2,"new cycle after sleep emits only the most urgent reminder");
+  alarm.Enabled=false;
+  check(alarm.Due(later,later.Reset.AddMinutes(-5))==0,"disabled alerts remain silent");
+  using(var options=new ResetReminder(home)){options.Toggle();}
+  using(var options=new ResetReminder(home)){check(!options.Enabled,"reminder preference survives restart");}
+
+  var expectedTime=cutoff.ToLocalTime().ToString("MM/dd HH:mm");
+  Func<string,bool> shown=text=>Children<System.Windows.Controls.TextBlock>(panel).Any(t=>t.Text==text);
+  var fixedQuota=new WeeklyLimit{Used=39,Seen=cutoff.AddDays(-7),Reset=cutoff};
+  panel.Update(fixedQuota,cutoff.AddDays(-6).AddHours(-4));
+  check(shown("6 天 4 小时后重置")&&shown(expectedTime),"countdown and exact local deadline are both visible");
+  panel.Update(fixedQuota,cutoff.AddHours(-23).AddMinutes(-12));
+  check(shown("23 小时 12 分钟后重置"),"same usage snapshot counts down below one day");
+  panel.Update(fixedQuota,cutoff.AddMinutes(-7));
+  check(shown("7 分钟后重置"),"last hour counts down in minutes");
+  panel.Update(fixedQuota,cutoff.AddSeconds(-15));
+  check(shown("不到 1 分钟后重置"),"last seconds do not display zero minutes");
+  panel.Update(fixedQuota,cutoff);
+  check(!quota.IsVisible&&!shown(expectedTime)&&shown("等待 Codex 更新额度记录"),"expired deadline and old allowance are cleared together");
+  panel.Update(allUsage.Limit,DateTimeOffset.Now);
   check(quota.Value==39&&meter.Value==25&&Children<System.Windows.Controls.TextBlock>(card).Any(t=>t.Text=="剩余 61%"),"account quota and chat share have independent bars");
   foreach(string tab in new[]{"本月","累计","本周"}){
    var button=Children<System.Windows.Controls.Button>(card).Single(x=>object.Equals(x.Content,tab));
@@ -117,7 +149,13 @@ static class UiChecks {
   var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)card.Width,(int)card.Height,96,96,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(card.Content as System.Windows.Media.Visual);var pixels=new byte[(int)card.Width*(int)card.Height*4];bitmap.CopyPixels(pixels,(int)card.Width*4,0);int partial=0;for(int y=8;y<25;y++)for(int x=8;x<25;x++){int alpha=pixels[(y*(int)card.Width+x)*4+3];if(alpha>0&&alpha<255)partial++;}
   check(pixels[3]==0&&partial>0,"rounded corner includes partially transparent edge pixels");
   CompactCounter.NativeWindow.Attach(card,owner.Handle);check(GetWindow(card.Handle,4)==owner.Handle&&(GetWindowLong(card.Handle,-20)&8)==0,"counter belongs to owner and is never globally topmost");
-  var menu=new CompactCounter.MenuWindow(card,()=>{},()=>{},()=>{},()=>{});menu.Show();menu.UpdateLayout();check(Children<System.Windows.Controls.Button>(menu).Count()==4,"menu exposes all four actions on themed surface");
+  bool toggled=false;
+  var menu=new CompactCounter.MenuWindow(card,()=>{},()=>{},()=>{},()=>{},()=>toggled=true,true);
+  menu.Show();menu.UpdateLayout();
+  var toggle=Children<System.Windows.Controls.Button>(menu).Single(b=>object.Equals(b.Content,"关闭周额度提醒"));
+  toggle.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+  check(toggled&&menu.IsDisposed,"menu toggles weekly notifications without closing card");
+  menu=new CompactCounter.MenuWindow(card,()=>{},()=>{},()=>{},()=>{});menu.Show();menu.UpdateLayout();check(Children<System.Windows.Controls.Button>(menu).Count()==4,"menu exposes all four actions on themed surface");
   check(!menu.ShowActivated&&(GetWindowLong(menu.Handle,-20)&0x08000000)!=0,"opening menu does not activate a separate window");
   check(SendMessage(menu.Handle,0x21,card.Handle,IntPtr.Zero)==new IntPtr(3),"mouse clicks on menu preserve card activation");
   menu.HandleMenuKey(System.Windows.Input.Key.Escape,System.Windows.Input.ModifierKeys.None);check(menu.IsDisposed&&!card.IsDisposed,"Escape dismisses menu while keeping card open");

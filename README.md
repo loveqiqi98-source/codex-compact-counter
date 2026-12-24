@@ -32,7 +32,9 @@ Windows 上一个小小的本地悬浮窗，自动跟随 Codex 当前聊天：
 
 ## 周额度与 Token 用量
 
-绿色进度条显示 Codex 最近一次报告的周额度已用比例、剩余比例及下次重置时间。整条代表 100%。悬停可看记录时间和本轮起止时间。仅接受 Codex 的 10,080 分钟窗口，排除短时额度和其他产品。缺失或过期时等待新记录，不估算固定的 Token 上限或单个聊天的额度扣减。
+绿色进度条显示 Codex 最近一次报告的周额度已用比例、剩余比例及下次重置时间。整条代表 100%。下方显示倒计时和具体重置时间。倒计时按本机时钟更新，最后一天显示小时与分钟，最后一小时显示分钟。悬停可看记录时间和本轮起止时间。仅接受 Codex 的 10,080 分钟窗口，排除短时额度和其他产品。缺失或过期时等待新记录，不估算固定的 Token 上限或单个聊天的额度扣减。
+
+小窗显示期间，周额度重置前 24 小时和 1 小时各发送一次 Windows 通知。错过一个时段时只提醒当前阶段。可在「···」中开启或关闭周额度提醒。设置和上次提醒的重置时间、阶段仅保存在计数器自己的 `reminders.json`。系统通知设置及勿扰模式可能影响横幅显示。这个离线工具不查询发卡公告，也不会领取或使用重置次数。
 
 蓝色进度条显示当前聊天在所选周期内占本机 Token 总量的比例。鼠标停在数字上可看精确值。非零用量极小时保留 2 像素标记，百分比依据原始数据计算。默认显示本周，可切换到本月或累计。选择周期只影响 Token 统计，周额度与压缩次数保持独立。历史面板支持选中聊天查看用量，搜索不会改变统计分母，CSV 仍导出压缩事件。
 
@@ -86,7 +88,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 
 自定义日志目录旁需要有 `session_index.jsonl` 才能自动匹配标题。状态目录不能放入 Codex 配置或日志目录。`--scan-once` 可用于无界面的一次性索引检查，结果保存至状态目录的 `scan-result.txt`。
 
-源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。86 项检查覆盖额度周期、跨月基数、进度条、 Token 汇总、会话占比、去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
+源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。98 项检查覆盖倒计时、提醒去重、额度周期、跨月基数、进度条、 Token 汇总、会话占比、去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
 
 ## English quick start
 
@@ -94,7 +96,7 @@ Download **CodexCompactCounter-Windows.zip** from [Releases](https://github.com/
 
 The small counter follows the selected Codex sidebar chat and moves with the Codex window. Drag the card to reposition it; nearby edges snap on release and the placement is remembered. It appears while a Codex main window is visible, hides when Codex closes or is minimized, and starts automatically at Windows login. Right-click for history or exit. Double-click **Uninstall.cmd** in the installation directory to remove it; count history is preserved.
 
-The green bar shows the latest recorded weekly Codex quota and reset time. The blue bar compares the selected chat’s tokens with local totals for the quota week, calendar month or all time. Incomplete totals show ≥. The optional Git for Windows Zstandard library can recover baselines from compressed logs. The two percentages measure different things.
+The green bar shows the latest recorded weekly Codex quota and reset time. A countdown shows time until reset. While the card is open, Windows reminders are requested at 24 hours and one hour before reset. Toggle reminders from the menu. The blue bar compares the selected chat’s tokens with local totals for the quota week, calendar month or all time. Incomplete totals show ≥. The optional Git for Windows Zstandard library can recover baselines from compressed logs. The two percentages measure different things.
 
 All application panels share an alpha-composited vector design with smooth corners. The counter is owned by Codex and is not globally topmost. The save-location picker uses the standard Windows dialog.
 

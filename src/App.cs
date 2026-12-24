@@ -56,21 +56,38 @@ sealed class PeriodPicker : Grid {
  public Border Panel(){Background=Brushes.Transparent;return new Border{Child=this,CornerRadius=new CornerRadius(9),Background=Ui.Hover,Height=27};}
 }
 sealed class QuotaPanel : StackPanel {
- readonly TextBlock title=Ui.Label("周额度",12,Ui.Text),remaining=Ui.Label("",11,Ui.Muted),reset=Ui.Label("",10,Ui.Muted);
+ readonly TextBlock title=Ui.Label("周额度",12,Ui.Text),remaining=Ui.Label("",11,Ui.Muted),reset=Ui.Label("",11,Ui.Text),deadline=Ui.Label("",11,Ui.Muted);
+ WeeklyLimit displayed;
+ long displayedMinute=long.MinValue;
  readonly ProgressBar meter=new ProgressBar{Margin=new Thickness(0,6,0,5)};
  public QuotaPanel(){
   var line=new DockPanel();DockPanel.SetDock(remaining,Dock.Right);line.Children.Add(remaining);line.Children.Add(title);
   title.FontWeight=FontWeights.SemiBold;
-  Children.Add(line);Children.Add(meter);Children.Add(reset);
+  var timing=new DockPanel();DockPanel.SetDock(deadline,Dock.Right);
+  timing.Children.Add(deadline);timing.Children.Add(reset);
+  Children.Add(line);Children.Add(meter);Children.Add(timing);
  }
- public void Update(WeeklyLimit limit){
-  bool known=limit!=null && limit.Current(DateTimeOffset.Now);
+ static string Countdown(TimeSpan left){
+  if(left.Days>0)return left.Days+" 天"+(left.Hours>0?" "+left.Hours+" 小时":"")+"后重置";
+  if(left.Hours>0)return left.Hours+" 小时"+(left.Minutes>0?" "+left.Minutes+" 分钟":"")+"后重置";
+  if(left.Minutes>0)return left.Minutes+" 分钟后重置";
+  return "不到 1 分钟后重置";
+ }
+ public void Update(WeeklyLimit limit,DateTimeOffset now){
+  bool known=limit!=null && limit.Current(now);
+  var left=known?limit.Reset-now:TimeSpan.Zero;
+  long minute=known?left.Ticks/TimeSpan.TicksPerMinute:-1;
+  if(displayed==limit && displayedMinute==minute)return;
+  displayed=limit;displayedMinute=minute;
   meter.Value=known?(double)limit.Used:0;
   meter.Visibility=known?Visibility.Visible:Visibility.Collapsed;
   title.Text=known?"周额度   已用 "+limit.Used.ToString("0.##")+"%":"周额度暂不可用";
   remaining.Text=known?"剩余 "+(100-limit.Used).ToString("0.##")+"%":"";
-  reset.Text=known?limit.Reset.ToLocalTime().ToString("MM/dd HH:mm")+" 重置  ·  总额度 100%":"等待 Codex 更新额度记录";
-  ToolTip=known?"周额度周期  "+limit.Start.ToLocalTime().ToString("MM/dd HH:mm")+" – "+limit.Reset.ToLocalTime().ToString("MM/dd HH:mm")+
+  reset.Foreground=known&&left<=TimeSpan.FromDays(1)?Ui.Accent:Ui.Text;
+  reset.FontWeight=known&&left<=TimeSpan.FromDays(1)?FontWeights.SemiBold:FontWeights.Normal;
+  reset.Text=known?Countdown(left):"等待 Codex 更新额度记录";
+  deadline.Text=known?limit.Reset.ToLocalTime().ToString("MM/dd HH:mm"):"";
+  ToolTip=known?"周额度 100%  ·  "+limit.Start.ToLocalTime().ToString("MM/dd HH:mm")+" – "+limit.Reset.ToLocalTime().ToString("MM/dd HH:mm")+
     Environment.NewLine+"最近记录  "+limit.Seen.ToLocalTime().ToString("MM/dd HH:mm:ss")+Environment.NewLine+"额度按账户记录显示，无法换算成固定 Token 数。":reset.Text;
   System.Windows.Automation.AutomationProperties.SetName(meter,title.Text+"，"+remaining.Text);
  }
@@ -79,6 +96,8 @@ public sealed class LiteWindow : SurfaceWindow {
  readonly ProgressBar usageBar=new ProgressBar{VerticalAlignment=VerticalAlignment.Bottom};
  readonly PeriodPicker periods=new PeriodPicker();
  readonly QuotaPanel quota=new QuotaPanel();
+ readonly ResetReminder reminders;
+ internal void CheckReminders(){if(reminders!=null)reminders.Tick(usage.Limit,DateTimeOffset.Now);}
  readonly TextBlock share=Ui.Label("",10,Ui.Accent);
  readonly TextBlock currentTokens=Ui.Label("—",15,Ui.Text),allTokens=Ui.Label("—",15,Ui.Text);
  volatile TokenUsage usage=new TokenUsage("正在读取本机用量…");
@@ -91,6 +110,7 @@ public sealed class LiteWindow : SurfaceWindow {
  DockPlacement placement;HistoryWindow history;MenuWindow menu;bool dragging;IntPtr dragOwner,lastOwner;Drawing.Rectangle lastOwnerBounds;Drawing.Size lastSize;string rendered="";
  public LiteWindow(Engine e):this(e,false){}
  public LiteWindow(Engine e,bool isPreview):base(280,314){
+  if(!isPreview)reminders=new ResetReminder(Path.GetDirectoryName(e.StatePath));
   engine=e;preview=isPreview;placementPath=Path.Combine(Path.GetDirectoryName(e.StatePath),"window.json");placement=DockPlacement.Load(placementPath);Title="压缩计数 · 自动";
   ContentGrid.Margin=new Thickness(18,12,12,15);ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(24)});ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(32)});ContentGrid.RowDefinitions.Add(new RowDefinition());
   ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(66)});
@@ -121,7 +141,7 @@ public sealed class LiteWindow : SurfaceWindow {
   };
   renderTimer.Interval=TimeSpan.FromMilliseconds(150);renderTimer.Tick+=(s,a)=>Render();followTimer.Interval=TimeSpan.FromMilliseconds(50);followTimer.Tick+=(s,a)=>Follow(false);
   Loaded+=(s,a)=>{if(preview)return;renderTimer.Start();followTimer.Start();var worker=new Thread(WatchChat){IsBackground=true};worker.SetApartmentState(ApartmentState.MTA);worker.Start();new Thread(WatchLogs){IsBackground=true}.Start();new Thread(WatchUsage){IsBackground=true}.Start();};
-  Closed+=(s,a)=>{renderTimer.Stop();followTimer.Stop();stop.Set();refresh.Set();if(menu!=null&&!menu.IsDisposed)menu.Close();if(history!=null&&!history.IsDisposed)history.Close();};
+  Closed+=(s,a)=>{if(reminders!=null)reminders.Dispose();renderTimer.Stop();followTimer.Stop();stop.Set();refresh.Set();if(menu!=null&&!menu.IsDisposed)menu.Close();if(history!=null&&!history.IsDisposed)history.Close();};
  }
  void AddMetric(Grid grid,int col,string label,TextBlock number){
   var box=new StackPanel{Margin=new Thickness(col==0?0:10,5,0,0)};
@@ -162,8 +182,9 @@ public sealed class LiteWindow : SurfaceWindow {
   string key=title+"|"+value+"|"+s.Warning;if(key!=rendered){chat.Text=title;chat.ToolTip=title;count.Text=value;count.FontSize=numeric?(value.Length>4?25:36):value=="—"?32:13;unit.Visibility=numeric?Visibility.Visible:Visibility.Collapsed;status.Text=numeric?"● 自动跟随":s.Running?"等待会话":"监控停止";status.Foreground=numeric?Ui.Accent:Ui.Muted;badge.Background=numeric?Ui.Tint:Ui.Hover;badge.ToolTip=s.Warning!=""?s.Warning:"拖动卡片调整位置";System.Windows.Automation.AutomationProperties.SetName(count,numeric?"压缩 "+value+" 次":value);rendered=key;}
   var allUsage=usage;
   var u=allUsage.For(periods.Index);
+  // Time advances even while Codex reports the same usage snapshot.
+  quota.Update(allUsage.Limit,DateTimeOffset.Now);
   if(renderedUsage!=u||renderedId!=a.Id){
-   quota.Update(allUsage.Limit);
    UsageBar.Update(usageBar,u,a.Id,"当前聊天");
    share.Text=u.Share(a.Id);ShowMetric(currentTokens,u,a.Id);ShowMetric(allTokens,u,null);
    renderedUsage=u;renderedId=a.Id;
@@ -180,15 +201,17 @@ public sealed class LiteWindow : SurfaceWindow {
  }
  void Place(){Drawing.Rectangle owner,box;if(NativeWindow.Bounds(active.Window,out owner)&&NativeWindow.Bounds(Handle,out box)){placement=DockPlacement.Default(owner,box.Size,NativeWindow.WorkArea(active.Window));SavePlacement();Follow(true);}}
  protected override bool HandleSurfaceKey(KeyEventArgs e){if(menu!=null&&!menu.IsDisposed&&menu.HandleMenuKey(e.Key,Keyboard.Modifiers))return true;return base.HandleSurfaceKey(e);}
- void ShowMenu(){if(menu!=null&&!menu.IsDisposed){menu.Close();return;}Activate();menu=new MenuWindow(this,ShowHistory,Place,Close,()=>System.Windows.Forms.Application.Exit());menu.Left=Left+Width-menu.Width-8;menu.Top=Top+40;menu.Show();}
+ void ShowMenu(){if(menu!=null&&!menu.IsDisposed){menu.Close();return;}Activate();menu=new MenuWindow(this,ShowHistory,Place,Close,()=>System.Windows.Forms.Application.Exit(),reminders==null?(Action)null:reminders.Toggle,reminders==null||reminders.Enabled);menu.Left=Left+Width-menu.Width-8;menu.Top=Top+40;menu.Show();}
  void ShowHistory(){if(history==null||history.IsDisposed){history=new HistoryWindow();history.Owner=this;history.SetPeriod(periods.Index);}history.RefreshData(snapshot,names,active.Id,usage);history.Show();history.Activate();}
  public void SetPreview(string title,int value,TokenUsage previewUsage=null){if(previewUsage!=null)usage=previewUsage;active=new ActiveResult{Id="preview",Title=title};var data=new CounterSnapshot();data.Counts["preview"]=value;data.Complete.Add("preview");snapshot=data;Render();}
 }
 public sealed class MenuWindow : SurfaceWindow {
  readonly List<Button> items=new List<Button>();int selected=-1;
- public MenuWindow(Window owner,Action history,Action place,Action hide,Action exit):base(224,218){
+ public MenuWindow(Window owner,Action history,Action place,Action hide,Action exit,Action toggle=null,bool enabled=true):base(224,toggle==null?218:250){
   Title="计数器菜单";Owner=owner;ShowActivated=false;Surface.CornerRadius=new CornerRadius(13);
-  var stack=new StackPanel{Margin=new Thickness(8)};ContentGrid.Children.Add(stack);var label=Ui.Label("计数器",10,Ui.Muted);label.Margin=new Thickness(10,3,0,7);stack.Children.Add(label);Add(stack,"全部会话与历史",history);Add(stack,"重新吸附到 Codex",place);Add(stack,"本次隐藏",hide);stack.Children.Add(Ui.Divider());Add(stack,"退出计数器",exit);
+  var stack=new StackPanel{Margin=new Thickness(8)};ContentGrid.Children.Add(stack);var label=Ui.Label("计数器",10,Ui.Muted);label.Margin=new Thickness(10,3,0,7);stack.Children.Add(label);Add(stack,"全部会话与历史",history);Add(stack,"重新吸附到 Codex",place);
+  if(toggle!=null)Add(stack,enabled?"关闭周额度提醒":"开启周额度提醒",toggle);
+  Add(stack,"本次隐藏",hide);stack.Children.Add(Ui.Divider());Add(stack,"退出计数器",exit);
   SourceInitialized+=(s,a)=>{NativeWindow.NoActivate(Handle);HwndSource.FromHwnd(Handle).AddHook(MouseActivation);};
   // Keep focus on the card. Destroying an active cross-process owned popup
   // during WM_ACTIVATE can send the Codex group behind the previous app.

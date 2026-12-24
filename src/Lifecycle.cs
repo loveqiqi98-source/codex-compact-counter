@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
@@ -23,6 +23,7 @@ public sealed class Lifecycle : ApplicationContext {
  void Tick(){
   if(exiting)return;bool codexOpen=ActiveChat.FindWindows().Count>0;
   if(!codexOpen&&window!=null&&!window.IsDisposed){automaticClose=true;window.Close();window=null;automaticClose=false;}
+  if(window!=null && !window.IsDisposed)window.CheckReminders();
   if(decision.ShouldShow(codexOpen,window!=null&&!window.IsDisposed)){
    try {if(engine==null)engine=new Engine(root,state);window=new LiteWindow(engine);window.FormClosed+=(s,e)=>{if(!automaticClose)decision.UserClosed();window=null;};window.Show();
     // STARTUPINFO can override the first Show with SW_HIDE/SW_MINIMIZE.
