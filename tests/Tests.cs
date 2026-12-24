@@ -73,6 +73,40 @@ class Tests {
 }
 
 static class UiChecks {
+ static void CheckPromos(LiteWindow card,string directory,Action<bool,string> check){
+  Directory.CreateDirectory(directory);
+  var now=new DateTimeOffset(2026,11,16,10,0,0,TimeSpan.FromHours(8));
+  var bank=Path.Combine(directory,"promo-banked.json");
+  var auto=Path.Combine(directory,"promo-automatic.json");
+  string sample="{\"kind\":\"banked\",\"source\":\"https://x.com/thsottiaux/status/123\",\"summary\":\"示例 · 发放时间待定\",\"published\":\"2026-11-16T01:00:00Z\",\"expires\":\"2026-11-16T11:00:00+08:00\"}";
+  card.RefreshPromos(now);
+  check(card.Height==314,"weekly schedule alone never creates a promotion");
+  File.WriteAllText(bank,sample);
+  card.RefreshPromos(now);card.UpdateLayout();
+  var title=Children<System.Windows.Controls.TextBlock>(card).Single(t=>t.Text=="Tibo · 赠送重置卡");
+  check(title.IsVisible&&card.Height==390&&Children<System.Windows.Controls.Button>(card).Any(b=>b.Content.ToString()=="原文 ↗"),"Tibo banked announcement and source on the live card");
+  card.RefreshPromos(now.AddSeconds(5));
+  check(title.IsVisible&&Children<System.Windows.Controls.TextBlock>(card).Count(t=>t.Text==title.Text)==1,"same announcement stays mounted once");
+  File.WriteAllText(auto,sample.Replace("banked","automatic").Replace("thsottiaux/status/123","OpenAI/status/456").Replace("11:00:00","12:00:00"));
+  card.RefreshPromos(now);card.UpdateLayout();
+  check(card.Height==466&&Children<System.Windows.Controls.TextBlock>(card).Any(t=>t.Text=="OpenAI · 临时额度重置"&&t.IsVisible),"automatic and saved resets coexist");
+  card.RefreshPromos(now.AddHours(1));card.UpdateLayout();
+  check(card.Height==390&&!title.IsVisible,"expiration removes just the ended item");
+  card.RefreshPromos(now.AddHours(2));
+  check(card.Height==314,"last expiration restores compact size");
+  File.Delete(auto);
+  foreach(string bad in new[]{sample.Replace("x.com","x.com.invalid"),sample.Replace("thsottiaux","unknown"),sample.Replace("https:","file:"),sample.Replace("+08:00",""),sample.Replace("01:00:00Z","04:00:00Z"),sample.Replace("banked","automatic"),sample.Replace("11-16T11","12-31T11"),"{",new string('x',4097)}){
+   File.WriteAllText(bank,bad);
+   if(PromoNotice.Read(directory,"banked",now)!=null)throw new Exception("Invalid promo accepted");
+  }
+  check(true,"ignore invalid, oversized, future, mismatched or untrusted notices");
+  File.WriteAllText(bank,sample.Replace("x.com/thsottiaux/status/123","developers.openai.com/codex/changelog/#example").Replace("banked","automatic"));
+  File.Move(bank,auto);
+  card.RefreshPromos(now);
+  check(card.Height==390,"OpenAI changelog source supported");
+  File.Delete(auto);card.RefreshPromos(now);
+  check(card.Height==314,"retraction collapses card without restarting");
+ }
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int message,IntPtr w,IntPtr l);
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int GetWindowLong(IntPtr h,int index);
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,uint command);
@@ -80,6 +114,7 @@ static class UiChecks {
  public static void Run(string home,Action<bool,string> check){
   var owner=new CompactCounter.SurfaceWindow(300,200);owner.Show();
   var card=new CompactCounter.LiteWindow(new CompactCounter.Engine(Path.Combine(home,"ui-logs"),Path.Combine(home,"ui-data","state.json")),true);card.SetPreview("示例聊天",3);card.Show();card.UpdateLayout();
+  CheckPromos(card,Path.Combine(home,"ui-data"),check);
   var previewUsage=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",125000},{"other",375000}});
   card.SetPreview("示例聊天",3,previewUsage);
   var labels=Children<System.Windows.Controls.TextBlock>(card).Select(t=>t.Text).ToArray();

@@ -97,7 +97,26 @@ public sealed class LiteWindow : SurfaceWindow {
  readonly PeriodPicker periods=new PeriodPicker();
  readonly QuotaPanel quota=new QuotaPanel();
  readonly ResetReminder reminders;
- internal void CheckReminders(){if(reminders!=null)reminders.Tick(usage.Limit,DateTimeOffset.Now);}
+ readonly StackPanel announcements=new StackPanel();
+ DateTimeOffset nextCheck;
+ string noticeKey;
+ internal void CheckReminders(){
+  var now=DateTimeOffset.Now;
+  if(reminders!=null)reminders.Tick(usage.Limit,now);
+  if(now>=nextCheck||nextCheck-now>TimeSpan.FromSeconds(5))RefreshPromos(now);
+ }
+ public void RefreshPromos(DateTimeOffset now){
+  nextCheck=now.AddSeconds(5);
+  var folder=Path.GetDirectoryName(engine.StatePath);
+  var notices=new[]{PromoNotice.Read(folder,"banked",now),PromoNotice.Read(folder,"automatic",now)}
+    .Where(n=>n!=null).OrderByDescending(n=>n.Published).ToList();
+  string key=String.Join("\n",notices.Select(n=>n.Key));
+  if(key==noticeKey)return;
+  noticeKey=key;
+  announcements.Children.Clear();
+  foreach(var n in notices)announcements.Children.Add(n.CreateView(this));
+  Height=314+76*notices.Count;
+ }
  readonly TextBlock share=Ui.Label("",10,Ui.Accent);
  readonly TextBlock currentTokens=Ui.Label("—",15,Ui.Text),allTokens=Ui.Label("—",15,Ui.Text);
  volatile TokenUsage usage=new TokenUsage("正在读取本机用量…");
@@ -116,6 +135,9 @@ public sealed class LiteWindow : SurfaceWindow {
   ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(66)});
   ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(33)});
   ContentGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(63)});
+  ContentGrid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+  Grid.SetRow(announcements,6);ContentGrid.Children.Add(announcements);
+  if(!preview)RefreshPromos(DateTimeOffset.Now);
   quota.Margin=new Thickness(0,4,6,0);Grid.SetRow(quota,3);ContentGrid.Children.Add(quota);
   var tabs=periods.Panel();tabs.Margin=new Thickness(0,0,6,0);
   Grid.SetRow(tabs,4);ContentGrid.Children.Add(tabs);
