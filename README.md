@@ -1,9 +1,10 @@
-# Codex 压缩计数器 · 自动版
+﻿# Codex 压缩计数器 · 自动版
 
 Windows 上一个小小的本地悬浮窗，自动跟随 Codex 当前聊天：
 
 **当前聊天名称**  
 **压缩 2 次**
+当前 Token 12.85 万（3.66%） · 全部 Token 351.37 万
 
 在 Codex 左侧切换聊天，小窗会自动跟随，不用绑定。约每 450 毫秒检查当前聊天，已索引的次数通常一秒内显示。第一次读取某个尚未索引的日志时，会先显示“统计中”。
 
@@ -28,6 +29,14 @@ Windows 上一个小小的本地悬浮窗，自动跟随 Codex 当前聊天：
 ![提示](docs/notice.png)
 
 </details>
+
+## Token 用量
+
+小窗左侧显示当前聊天累计 Token 及其占比，右侧显示本机所有聊天合计。鼠标停在数字上可查看准确值。在「全部会话与历史」中选中聊天可查看该聊天的精确用量和占比，点击「全部」返回总计。搜索只筛选列表，不改变总量。CSV 仍导出压缩事件。
+
+程序约每 5 秒用 Windows 自带的 SQLite 只读打开日志目录旁版本号最高的 `state_N.sqlite`，只查询 `threads.id` 和 `threads.tokens_used`，按会话 ID 取一次累计值，包含已归档会话。切换聊天直接使用最近一次快照。不会叠加历次读数，也不会再把缓存输入或推理 Token 加一遍。用量快照仅保存在内存中。索引缺失、正在占用、版本不兼容或聊天无法识别时，相应位置显示「—」，可悬停查看原因。
+
+统计范围是同一个本机 Codex 数据目录下的会话，包含其中的不同账号或子会话。已删除的记录和未同步到本机的记录不在合计中。Token 用量不等于费用、套餐剩余额度或当前上下文占用。
 
 ## 自动识别方式
 
@@ -74,13 +83,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 
 自定义日志目录旁需要有 `session_index.jsonl` 才能自动匹配标题。状态目录不能放入 Codex 配置或日志目录。`--scan-once` 可用于无界面的一次性索引检查，结果保存至状态目录的 `scan-result.txt`。
 
-源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。51 项检查覆盖去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
+源码在 `src`，MIT 许可。构建使用 Windows 自带 .NET Framework 编译器，不下载依赖。66 项检查覆盖 Token 汇总、会话占比、去重、重启、轮转、归档过滤、标题映射、窗口生命周期、磁吸位置、多屏边界、平滑透明边缘、菜单关闭、历史筛选和窗口归属。GitHub Actions 在 Windows 上构建、测试和打包；推送 `v*` 标签发布安装包。已在桌面包 26.1111.2228.0 / 核心 0.169.0-alpha.11.1 上验证自动识别与实际小窗显示，详见 `VERIFICATION.md`。
 
 ## English quick start
 
 Download **CodexCompactCounter-Windows.zip** from [Releases](https://github.com/loveqiqi98-source/codex-compact-counter/releases/latest), extract it and double-click **Install.cmd**. Requires Windows 10/11 and .NET Framework 4.8. No admin rights or extra dependencies.
 
 The small counter follows the selected Codex sidebar chat and moves with the Codex window. Drag the card to reposition it; nearby edges snap on release and the placement is remembered. It appears while a Codex main window is visible, hides when Codex closes or is minimized, and starts automatically at Windows login. Right-click for history or exit. Double-click **Uninstall.cmd** in the installation directory to remove it; count history is preserved.
+
+Current and overall cumulative token counts come from a read-only query of the local Codex thread index, including archived chats. Hover for exact figures. The percentage is the current chat’s share of the local total, not billing or context utilization.
 
 All application panels share an alpha-composited vector design with smooth corners. The counter is owned by Codex and is not globally topmost. The save-location picker uses the standard Windows dialog.
 

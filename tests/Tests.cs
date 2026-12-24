@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -64,6 +64,7 @@ class Tests {
    string dockPath=Path.Combine(home,"window.json");dock.Save(dockPath);var restored=DockPlacement.Load(dockPath);Check(restored.Position(owner,size,area)==new Point(600,450),"dragged position survives restart");
    dock=new DockPlacement();var preferred=dock.Position(owner,size,area);dock.Position(owner,size,new Rectangle(0,0,1000,700));Check(dock.Position(owner,size,area)==preferred,"screen clamping does not overwrite preferred attachment");
    Check(dock.Position(new Rectangle(-1600,100,800,600),size,area)==new Point(-792,172),"negative monitor coordinates remain valid");
+   UsageChecks.Run(home,a,b,Check);
    UiChecks.Run(home,Check);
    Console.WriteLine("ALL "+checks+" CHECKS PASSED");return 0;
   }catch(Exception ex){Console.WriteLine(ex.ToString());return 1;}
@@ -78,6 +79,13 @@ static class UiChecks {
  public static void Run(string home,Action<bool,string> check){
   var owner=new CompactCounter.SurfaceWindow(300,200);owner.Show();
   var card=new CompactCounter.LiteWindow(new CompactCounter.Engine(Path.Combine(home,"ui-logs"),Path.Combine(home,"ui-data","state.json")),true);card.SetPreview("示例聊天",3);card.Show();card.UpdateLayout();
+  var previewUsage=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"preview",125000},{"other",375000}});
+  card.SetPreview("示例聊天",3,previewUsage);
+  var labels=Children<System.Windows.Controls.TextBlock>(card).Select(t=>t.Text).ToArray();
+  check(labels.Contains("12.5 万")&&labels.Contains("50 万")&&labels.Contains("25%"),"card displays current usage, total and share");
+  card.SetPreview("示例聊天",3,new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"other",530000}}));
+  labels=Children<System.Windows.Controls.TextBlock>(card).Select(t=>t.Text).ToArray();
+  check(labels.Contains("—")&&labels.Contains("53 万")&&!labels.Contains("25%"),"missing chat clears old usage without hiding overall total");
   check(card.AllowsTransparency&&card.WindowStyle==System.Windows.WindowStyle.None,"card uses alpha-composited vector surface");
   var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)card.Width,(int)card.Height,96,96,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(card.Content as System.Windows.Media.Visual);var pixels=new byte[(int)card.Width*(int)card.Height*4];bitmap.CopyPixels(pixels,(int)card.Width*4,0);int partial=0;for(int y=8;y<25;y++)for(int x=8;x<25;x++){int alpha=pixels[(y*(int)card.Width+x)*4+3];if(alpha>0&&alpha<255)partial++;}
   check(pixels[3]==0&&partial>0,"rounded corner includes partially transparent edge pixels");
@@ -90,6 +98,44 @@ static class UiChecks {
   menu=new CompactCounter.MenuWindow(card,()=>{},()=>{},()=>{},()=>{});menu.Show();card.Left+=10;check(menu.IsDisposed&&!card.IsDisposed,"moving owner dismisses menu without closing card");
   var data=new CompactCounter.CounterSnapshot();var names=new System.Collections.Generic.Dictionary<string,string>{{"a","示例聊天"},{"b","第二个聊天"}};data.Counts["a"]=1;data.Counts["b"]=0;data.Complete.Add("a");data.Complete.Add("b");data.Events.Add(new CompactCounter.Entry{Session="a",Kind="compacted",Time="2026-11-16T00:00:00Z"});
   var history=new CompactCounter.HistoryWindow{Owner=card};history.RefreshData(data,names,"a");history.Show();history.UpdateLayout();var input=Children<System.Windows.Controls.TextBox>(history).First();var lists=Children<System.Windows.Controls.ListBox>(history).ToArray();input.Text="不存在";check(lists[0].Items.Count==0,"history search filters sessions without modifying records");input.Text="";lists[0].SelectedIndex=1;check(lists[1].Items.Count==0,"selecting a zero-event session displays empty history");
+  var stats=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"a",81},{"b",19}});
+  history.RefreshData(data,names,"a",stats);
+  check(Children<System.Windows.Controls.TextBlock>(history).Any(t=>t.Text==stats.Detail("b")),"history shows selected chat usage even without compactions");
+  stats=new TokenUsage(new System.Collections.Generic.Dictionary<string,long>{{"a",81},{"b",20}});
+  history.RefreshData(data,names,"a",stats);
+  check(lists[0].SelectedIndex==1&&Children<System.Windows.Controls.TextBlock>(history).Any(t=>t.Text==stats.Detail("b")),"usage refresh preserves selection and updates exact figures");
   var export=new CompactCounter.ExportWindow(history,data.Events);export.Show();export.UpdateLayout();check(export.AllowsTransparency&&!export.Topmost&&export.Owner==history,"export panel shares appearance and owner hierarchy");export.Close();var notice=new CompactCounter.NoticeWindow(history,"无法保存","请选择可写入的位置。");notice.Show();notice.UpdateLayout();check(notice.Owner==history&&!notice.Topmost,"nested notice stays in its application window group");notice.Close();history.Close();card.Close();owner.Close();
+ }
+}
+
+static class UsageChecks {
+ [System.Runtime.InteropServices.DllImport("winsqlite3.dll",CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]static extern int sqlite3_open(byte[] path,out IntPtr db);
+ [System.Runtime.InteropServices.DllImport("winsqlite3.dll",CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr cb,IntPtr arg,IntPtr error);
+ [System.Runtime.InteropServices.DllImport("winsqlite3.dll",CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]static extern int sqlite3_close(IntPtr db);
+ static void Fixture(string path,string sql){
+  IntPtr db;
+  if(sqlite3_open(Encoding.UTF8.GetBytes(path+"\0"),out db)!=0)throw new IOException("fixture open");
+  try{if(sqlite3_exec(db,Encoding.UTF8.GetBytes(sql+"\0"),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=0)throw new IOException("fixture sql");}
+  finally{sqlite3_close(db);}
+ }
+ public static void Run(string home,string a,string b,Action<bool,string> check){
+  string parent=Directory.CreateDirectory(Path.Combine(home,"用量测试")).FullName;
+  check(TokenIndex.Read(parent).Short(null)=="—"&&Directory.GetFiles(parent).Length==0,"missing index is unknown and no database is created");
+  string path=Path.Combine(parent,"state_10.sqlite");
+  Fixture(Path.Combine(parent,"state_9.sqlite"),"CREATE TABLE threads(id TEXT,tokens_used INTEGER); INSERT INTO threads VALUES('"+a+"',123);");
+  Fixture(path,"CREATE TABLE threads(id TEXT PRIMARY KEY,tokens_used INTEGER,archived INTEGER); INSERT INTO threads VALUES('"+a+"',3000000000,0),('"+b+"',1000000000,1),('invalid',50,0),('33333333-3333-4333-8333-333333333333',-1,0),('44444444-4444-4444-8444-444444444444',NULL,0);");
+  byte[] original=File.ReadAllBytes(path);
+  var u=TokenIndex.Read(parent);
+  check(u.Count==2&&u.Total==4000000000m&&u.Short(a)=="30 亿"&&u.Short(b)=="10 亿","latest index only, archived included, invalid rows skipped and 64-bit values supported");
+  check(u.Share(a)=="75%"&&u.Share(b)=="25%"&&u.Detail(a).Contains("3,000,000,000"),"switching chat resolves exact cumulative usage and share");
+  check(u.SameRows(TokenIndex.Read(parent))&&File.ReadAllBytes(path).SequenceEqual(original),"repeated reads neither double count nor change database");
+  Fixture(path,"UPDATE threads SET tokens_used=tokens_used+100 WHERE archived=0 AND tokens_used>=0;");
+  var fresh=TokenIndex.Read(parent);
+  check(fresh.Total==4000000100m&&!u.SameRows(fresh),"new cumulative total replaces previous snapshot");
+  Fixture(path,"UPDATE threads SET tokens_used=0 WHERE tokens_used>=0;");
+  var zero=TokenIndex.Read(parent);
+  check(zero.Short(a)=="0"&&zero.Short(null)=="0"&&zero.Share(a)==""&&zero.Short("missing")=="—","zero differs from unavailable and has no undefined percentage");
+  File.WriteAllText(Path.Combine(parent,"state_11.sqlite"),"invalid");
+  check(TokenIndex.Read(parent).Status!=""&&TokenIndex.Read(parent).Short(null)=="—","unreadable index does not report false zero or reuse previous version");
  }
 }
